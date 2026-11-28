@@ -3,11 +3,18 @@ import { PriorityQueue } from '../datastructures/PriorityQueue.js';
 import { calculateNonPreemptiveMetrics, calculateAverages } from '../utils/metrics.js';
 
 export function runSPN(processes) {
-  const pendingQueue = new Queue();
-  const sorted = JSON.parse(JSON.stringify(processes)).sort((a, b) => a.tll - b.tll);
-  sorted.forEach(p => pendingQueue.enqueue({ ...p, ti: null, tf: null }));
+  if (!Array.isArray(processes) || processes.length === 0) {
+    return { history: [], results: [], averages: calculateAverages([], []) };
+  }
 
-  // Ordena por menor servicio. Si hay empate, por orden de llegada (TLL)
+  const pendingQueue = new Queue();
+  const sorted = processes
+    .filter((p) => p && Number.isFinite(p.tll) && p.tll >= 0 && Number.isFinite(p.servicio) && p.servicio > 0)
+    .map((p) => ({ ...p, restante: p.servicio, prioridad: p.prioridad ?? 1, ti: null, tf: null }))
+    .sort((a, b) => a.tll - b.tll);
+
+  sorted.forEach((p) => pendingQueue.enqueue(p));
+
   const readyQueue = new PriorityQueue((a, b) => a.servicio - b.servicio || a.tll - b.tll);
   const history = [];
   const results = [];
@@ -44,9 +51,11 @@ export function runSPN(processes) {
 
       if (currentProcess.restante === 0) {
         currentProcess.tf = currentTime + 1;
-        
-        const metrics = calculateNonPreemptiveMetrics(currentProcess.ti, currentProcess.tll, currentProcess.tf);
-        
+        const metrics = calculateNonPreemptiveMetrics(
+          currentProcess.ti,
+          currentProcess.tll,
+          currentProcess.tf
+        );
         results.push({ ...currentProcess, ...metrics });
         currentProcess = null;
       }
@@ -56,5 +65,5 @@ export function runSPN(processes) {
   }
 
   results.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
-  return { history, results, averages: calculateAverages(results) };
+  return { history, results, averages: calculateAverages(results, history) };
 }

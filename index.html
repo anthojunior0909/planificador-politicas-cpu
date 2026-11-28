@@ -1,10 +1,27 @@
 <!doctype html>
-<html lang="en">
+<html lang="es">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        var scheme = 'light dark';
+        try {
+          scheme = localStorage.getItem('color-scheme') || 'light dark';
+        } catch (e) {}
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) meta.content = scheme;
+        var isDark =
+          scheme === 'dark' ||
+          (scheme === 'light dark' &&
+            window.matchMedia &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.classList.toggle('dark', isDark);
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>planificador-politicas-cpu</title>
+    <title>Simulador de Sistemas Operativos</title>
   </head>
   <body>
     <div id="root"></div>

@@ -1,114 +1,164 @@
+import { BaseSimulation } from '../BaseSimulation.js';
+import { Mutex } from '../Mutex.js';
 import { Semaphore } from '../Semaphore.js';
 
-export class SleepingBarberSimulation {
+export class SleepingBarberSimulation extends BaseSimulation {
   constructor(onStateChange = null, numChairs = 3) {
-    this.onStateChange = onStateChange;
+    super(onStateChange);
     this.numChairs = numChairs;
+    this.cutDuration = 3000;
+    this.customersSem = new Semaphore(0, 'customers');
+    this.barberSem = new Semaphore(0, 'barber');
+    this.seatsMutex = new Mutex('seats_mutex');
+    this._initState();
+  }
 
-    // Semáforos clásicos del Barbero Dormilón
-    this.customers = new Semaphore(0); // Clientes esperando
-    this.barber = new Semaphore(0);    // Barbero listo
-    
-    this.waitingRoom = [];             // Cola de clientes en sala de espera
-    this.currentCustomer = null;       // Cliente en la silla de barbería
-    this.barberState = 'SLEEPING';     // SLEEPING, CUTTING, IDLE
-
-    this.cutDuration = 3000;           // Tiempo de corte (3 segundos por defecto)
+  _initState() {
+    this.customersSem.reset(0);
+    this.barberSem.reset(0);
+    this.seatsMutex.reset();
+    this.waitingRoom = [];
+    this.currentCustomer = null;
+    this.barberState = 'SLEEPING';
     this.customerCounter = 1;
+    this.servedCount = 0;
+    this.rejectedCount = 0;
     this.logs = [];
+    this._snapshot = null;
   }
 
-  notifyStateChange() {
-    if (this.onStateChange) this.onStateChange(this.getState());
+  reset() {
+    this.clearTimers();
+    this._initState();
+    this.addLog('Barbería reiniciada. El barbero volvió a dormir.', 'info');
+    this.emit();
   }
 
-  // Permite ajustar el tiempo de corte desde la UI (en segundos)
   setCutDuration(seconds) {
-    this.cutDuration = Math.max(1, seconds) * 1000;
+    if (Number.isFinite(seconds)) {
+      this.cutDuration = Math.max(0.5, seconds) * 1000;
+    }
+    this.emit();
   }
 
-  // --- LLEGADA DE UN CLIENTE ---
   customerArrives(syncEnabled = true) {
     const customer = { id: `Cliente #${this.customerCounter++}` };
-    this.addLog(`[${customer.id}] Llegó a la barbería.`);
+    this.addLog(`[${customer.id}] Llegó a la barbería.`, 'info');
 
     if (!syncEnabled) {
-      // Modo sin sincronización (Carrera de datos)
+      const displaced = this.currentCustomer;
       this.currentCustomer = customer;
+      const wasCutting = this.barberState === 'CUTTING';
       this.barberState = 'CUTTING';
-      this.addLog(`⚠️ Carrera de datos: [${customer.id}] desplazó al barbero sin control.`);
-      this.notifyStateChange();
+      this.addLog(
+        displaced
+          ? `⚠️ Carrera de datos: [${customer.id}] desplazó a [${displaced.id}] de la silla sin mutex.`
+          : `⚠️ Sin sincronización: [${customer.id}] ocupó la silla directamente.`,
+        'error'
+      );
+      this.emit();
+      if (!wasCutting) {
+        this._startCuttingHair(false);
+      }
       return true;
     }
 
-    // 1. Si el barbero está durmiendo, el cliente lo despierta directamente
+    // Sección crítica protegida por seatsMutex
+    this.seatsMutex.tryLock(customer.id);
+
     if (this.barberState === 'SLEEPING' && this.waitingRoom.length === 0) {
+      this.customersSem.signal();
+      this.customersSem.tryWait(); // El barbero consume la señal inmediatamente
+      this.barberSem.signal();
+      this.barberSem.tryWait();
       this.barberState = 'CUTTING';
       this.currentCustomer = customer;
-      this.addLog(`[${customer.id}] Despertó al barbero y se sentó en la silla de barbería. ✂️`);
-      this.notifyStateChange();
+      this.seatsMutex.unlock(customer.id);
 
-      this._startCuttingHair();
+      this.addLog(
+        `[${customer.id}] Despertó al barbero (signal customers) y se sentó en la silla.`,
+        'success'
+      );
+      this.emit();
+      this._startCuttingHair(true);
       return true;
     }
 
-    // 2. Si el barbero está ocupado, verifica si hay espacio en la sala de espera
     if (this.waitingRoom.length < this.numChairs) {
       this.waitingRoom.push(customer);
-      this.addLog(`[${customer.id}] Se sentó en la sala de espera (${this.waitingRoom.length}/${this.numChairs}).`);
-      this.notifyStateChange();
+      this.customersSem.signal();
+      this.seatsMutex.unlock(customer.id);
+
+      this.addLog(
+        `[${customer.id}] Se sentó en sala de espera (${this.waitingRoom.length}/${this.numChairs}).`,
+        'info'
+      );
+      this.emit();
       return true;
     }
 
-    // 3. Si la sala de espera está llena, el cliente se va (Inanición / Pérdida)
-    this.addLog(`🚪 [${customer.id}] Sala de espera llena. El cliente se retiró.`);
-    this.notifyStateChange();
+    this.rejectedCount++;
+    this.seatsMutex.unlock(customer.id);
+    this.addLog(
+      `🚪 [${customer.id}] Sala de espera llena (${this.numChairs}/${this.numChairs}). Se retiró.`,
+      'warning'
+    );
+    this.emit();
     return false;
   }
 
-  // --- PROCESO DE CORTE DE PELO ---
-  _startCuttingHair() {
-    setTimeout(() => {
+  _startCuttingHair(usedSync) {
+    this.schedule(() => {
       if (!this.currentCustomer) return;
 
       const finishedCustomer = this.currentCustomer;
-      this.addLog(`✨ [${finishedCustomer.id}] Terminó su corte de pelo y se retira feliz.`);
+      this.servedCount++;
+      this.addLog(`✨ [${finishedCustomer.id}] Terminó su corte de pelo y se retiró.`, 'success');
       this.currentCustomer = null;
 
-      // Al terminar, revisa si hay clientes en la sala de espera
-      if (this.waitingRoom.length > 0) {
-        // Toma al primer cliente de la cola (FIFO)
+      if (usedSync && this.waitingRoom.length > 0) {
+        this.customersSem.tryWait();
         const nextCustomer = this.waitingRoom.shift();
         this.currentCustomer = nextCustomer;
         this.barberState = 'CUTTING';
-        this.addLog(`[Barbero] Atendiendo al siguiente: [${nextCustomer.id}] de la sala de espera. ✂️`);
-        this.notifyStateChange();
-
-        // Inicia el corte para el nuevo cliente
-        this._startCuttingHair();
-
+        this.addLog(
+          `[Barbero] Atendiendo al siguiente de la cola FIFO: [${nextCustomer.id}].`,
+          'info'
+        );
+        this.emit();
+        this._startCuttingHair(true);
       } else {
-        // Si no hay nadie más esperando, el barbero vuelve a dormir
         this.barberState = 'SLEEPING';
-        this.addLog(`💤 [Barbero] No hay clientes en la sala. Volvió a dormirse.`);
-        this.notifyStateChange();
+        this.addLog('💤 [Barbero] Sala vacía. Volvió a dormirse esperando señal.', 'info');
+        this.emit();
       }
-
     }, this.cutDuration);
   }
 
-  addLog(msg) {
-    this.logs.unshift({ time: new Date().toLocaleTimeString(), msg });
-    if (this.logs.length > 15) this.logs.pop();
+  stepAuto(syncEnabled = true) {
+    return this.customerArrives(syncEnabled);
   }
 
   getState() {
+    const waitingRoom = this.waitingRoom.map((c) => ({ ...c }));
+    const threads = [
+      { id: 'Barbero', state: this.barberState === 'CUTTING' ? 'RUNNING' : 'SLEEPING' },
+      ...(this.currentCustomer ? [{ id: this.currentCustomer.id, state: 'RUNNING' }] : []),
+      ...waitingRoom.map((c) => ({ id: c.id, state: 'BLOCKED_CHAIR' })),
+    ];
+
     return {
       barberState: this.barberState,
-      currentCustomer: this.currentCustomer,
-      waitingRoom: [...this.waitingRoom],
+      currentCustomer: this.currentCustomer ? { ...this.currentCustomer } : null,
+      waitingRoom,
       numChairs: this.numChairs,
-      logs: [...this.logs]
+      cutDuration: this.cutDuration / 1000,
+      customersSemValue: this.customersSem.getValue(),
+      barberSemValue: this.barberSem.getValue(),
+      servedCount: this.servedCount,
+      rejectedCount: this.rejectedCount,
+      threads,
+      logs: this.logs.map((l) => ({ ...l })),
     };
   }
 }
