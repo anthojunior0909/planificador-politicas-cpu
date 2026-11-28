@@ -1,54 +1,85 @@
+import { useId } from 'react';
 import { Trash2, List } from 'lucide-react';
 
 export const ProcessTable = ({ processes, onDeleteProcess, onClearAll }) => {
+  const captionId = useId();
+
   if (processes.length === 0) return null;
 
   return (
-    <div className="bg-white dark:bg-gray-800 p-5 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700">
-      <div className="flex justify-between items-center mb-4">
-        <h3 className="text-lg font-semibold text-gray-800 dark:text-gray-200 flex items-center gap-2">
-          <List className="w-5 h-5 text-blue-600 dark:text-blue-400" /> Lista de Procesos ({processes.length})
+    <section className="os-card p-5 space-y-4">
+      <div className="flex justify-between items-center gap-3">
+        <h3
+          id={captionId}
+          className="text-base font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2"
+        >
+          <List className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+          Lista de Procesos ({processes.length})
         </h3>
         <button
+          type="button"
           onClick={onClearAll}
-          className="text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 font-medium flex items-center gap-1.5 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 dark:hover:bg-red-900/40 px-3 py-1.5 rounded-md border border-red-100 dark:border-red-800/50 transition-colors"
+          className="text-xs text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-1.5 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/70 px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 transition-colors cursor-pointer"
         >
           <Trash2 className="w-3.5 h-3.5" /> Limpiar Todo
         </button>
       </div>
 
-      <div className="overflow-x-auto max-h-48 overflow-y-auto rounded-lg border border-gray-100 dark:border-gray-700">
-        <table className="w-full text-left border-collapse text-sm">
-          <thead className="sticky top-0 bg-gray-50 dark:bg-gray-900/50 border-b border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 font-semibold z-10">
+      <div
+        tabIndex={0}
+        role="region"
+        aria-labelledby={captionId}
+        className="os-table-region max-h-56 rounded-xl border border-slate-200 dark:border-slate-700/70 os-scrollbar"
+      >
+        <table className="w-full text-left text-sm">
+          <thead className="bg-slate-50 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300 font-semibold">
             <tr>
-              <th className="p-3 w-12 text-center">Color</th>
-              <th className="p-3">Proceso</th>
-              <th className="p-3">TLL (Llegada)</th>
-              <th className="p-3">Servicio (Duración)</th>
-              <th className="p-3 text-center">Prioridad</th>
-              <th className="p-3 text-center">Acción</th>
+              <th scope="col" className="p-3 w-12 text-center border-b border-slate-200 dark:border-slate-700">
+                Color
+              </th>
+              <th scope="col" className="p-3 border-b border-slate-200 dark:border-slate-700">
+                Proceso
+              </th>
+              <th scope="col" className="p-3 border-b border-slate-200 dark:border-slate-700">
+                TLL (Llegada)
+              </th>
+              <th scope="col" className="p-3 border-b border-slate-200 dark:border-slate-700">
+                Servicio
+              </th>
+              <th scope="col" className="p-3 text-center border-b border-slate-200 dark:border-slate-700">
+                Prioridad
+              </th>
+              <th scope="col" className="p-3 text-center border-b border-slate-200 dark:border-slate-700">
+                Acción
+              </th>
             </tr>
           </thead>
-          <tbody>
+          <tbody className="font-mono tabular-nums">
             {processes.map((p) => (
-              <tr key={p.id} className="border-b border-gray-100 dark:border-gray-700/50 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
-                <td className="p-3 text-center border-r border-gray-50 dark:border-transparent">
+              <tr
+                key={p.id}
+                className="border-b border-slate-100 dark:border-slate-800 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+              >
+                <td className="p-3 text-center">
                   <span
-                    className="w-3.5 h-3.5 rounded-full inline-block shadow-sm"
+                    className="w-3.5 h-3.5 rounded-full inline-block shadow-xs"
                     style={{ backgroundColor: p.color }}
                   />
                 </td>
-                <td className="p-3 font-bold text-gray-800 dark:text-gray-200">{p.id}</td>
-                <td className="p-3 text-gray-600 dark:text-gray-400">{p.tll}</td>
-                <td className="p-3 text-gray-600 dark:text-gray-400">{p.servicio}</td>
-                <td className="p-3 text-center font-semibold text-purple-600 dark:text-purple-400">
-                  {p.prioridad || 1}
+                <th scope="row" className="p-3 font-bold text-slate-900 dark:text-slate-100">
+                  {p.id}
+                </th>
+                <td className="p-3 text-slate-600 dark:text-slate-400">{p.tll}</td>
+                <td className="p-3 text-slate-600 dark:text-slate-400">{p.servicio}</td>
+                <td className="p-3 text-center font-semibold text-violet-600 dark:text-violet-400">
+                  {p.prioridad ?? 1}
                 </td>
                 <td className="p-3 text-center">
                   <button
+                    type="button"
                     onClick={() => onDeleteProcess(p.id)}
-                    className="text-gray-400 dark:text-gray-500 hover:text-red-600 dark:hover:text-red-400 p-1.5 rounded-md hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
-                    title="Eliminar proceso"
+                    className="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                    aria-label={`Eliminar proceso ${p.id}`}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -58,6 +89,6 @@ export const ProcessTable = ({ processes, onDeleteProcess, onClearAll }) => {
           </tbody>
         </table>
       </div>
-    </div>
+    </section>
   );
 };

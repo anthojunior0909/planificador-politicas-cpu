@@ -1,193 +1,256 @@
+import { BaseSimulation } from '../BaseSimulation.js';
 import { Mutex } from '../Mutex.js';
 
-export class ReadersWritersSimulation {
+export class ReadersWritersSimulation extends BaseSimulation {
   constructor(onStateChange = null) {
-    this.readCount = 0;          // Cantidad de lectores activos en la BD
-    this.dbMutex = new Mutex();    // Exclusión mutua para la BD
-    this.onStateChange = onStateChange; // Callback para notificar a React
+    super(onStateChange);
+    this.readCountMutex = new Mutex('read_count_mutex');
+    this.dbMutex = new Mutex('db_mutex');
+    this.readDuration = 2500;
+    this.writeDuration = 3000;
+    this._initState();
+  }
 
-    // Tiempos de ejecución personalizables (en milisegundos)
-    this.readDuration = 3000;
-    this.writeDuration = 3500;
-
+  _initState() {
+    this.readCount = 0;
+    this.readCountMutex.reset();
+    this.dbMutex.reset();
+    this.pendingWrites = new Map();
     this.readers = [
       { id: 'R1', state: 'READY' },
       { id: 'R2', state: 'READY' },
-      { id: 'R3', state: 'READY' }
+      { id: 'R3', state: 'READY' },
     ];
     this.writers = [
       { id: 'W1', state: 'READY' },
-      { id: 'W2', state: 'READY' }
+      { id: 'W2', state: 'READY' },
     ];
-
-    this.databaseValue = "Dato Inicial DB";
+    this.databaseValue = 'Dato Inicial DB';
+    this.writeVersion = 1;
     this.logs = [];
+    this._snapshot = null;
   }
 
-  setOnStateChange(callback) {
-    this.onStateChange = callback;
+  reset() {
+    this.clearTimers();
+    this._initState();
+    this.addLog('Simulación Lectores-Escritores reiniciada.', 'info');
+    this.emit();
   }
 
-  notifyStateChange() {
-    if (this.onStateChange) {
-      this.onStateChange(this.getState());
-    }
-  }
-
-  // Permite configurar los tiempos de lectura y escritura desde la UI
   setDurations(readSec, writeSec) {
-    this.readDuration = readSec * 1000;
-    this.writeDuration = writeSec * 1000;
+    if (Number.isFinite(readSec)) {
+      this.readDuration = Math.max(0.5, readSec) * 1000;
+    }
+    if (Number.isFinite(writeSec)) {
+      this.writeDuration = Math.max(0.5, writeSec) * 1000;
+    }
+    this.emit();
   }
 
-  // --- INICIAR LECTURA ---
   startRead(readerId, syncEnabled = true) {
-    const reader = this.readers.find(r => r.id === readerId);
+    const reader = this.readers.find((r) => r.id === readerId);
     if (!reader) return false;
 
     if (reader.state.startsWith('BLOCKED') || reader.state === 'READING') {
-      this.addLog(`[${readerId}] Ya está ejecutándose o bloqueado.`);
-      this.notifyStateChange();
+      this.addLog(`[${readerId}] Ya está leyendo o esperando acceso a la BD.`, 'warning');
+      this.emit();
       return false;
     }
 
     if (syncEnabled) {
-      // El primer lector bloquea la BD para evitar entrada de escritores
       if (this.readCount === 0) {
         const gotDb = this.dbMutex.lock(readerId);
         if (!gotDb) {
-          this.updateThreadState(readerId, 'BLOCKED_DB');
-          this.addLog(`[${readerId}] BD ocupada por un escritor. Hilo bloqueado.`);
-          this.notifyStateChange();
+          reader.state = 'BLOCKED_DB';
+          this.addLog(
+            `[${readerId}] BD bloqueada por ${this.dbMutex.getOwner()}. En cola FIFO esperando lectura.`,
+            'warning'
+          );
+          this.emit();
           return false;
         }
       }
       this.readCount++;
+    } else if (this.writers.some((w) => w.state === 'WRITING')) {
+      this.addLog(
+        `⚠️ Carrera de datos: [${readerId}] leyó la BD mientras un escritor la modificaba.`,
+        'error'
+      );
     }
 
     this._executeRead(readerId, syncEnabled);
     return true;
   }
 
-  _executeRead(readerId, syncEnabled) {
-    this.updateThreadState(readerId, 'READING');
-    this.addLog(`[${readerId}] Leyendo BD: "${this.databaseValue}"`);
-    this.notifyStateChange();
+  _executeRead(readerId, usedSync) {
+    this._setThreadState(readerId, 'READING');
+    this.addLog(`[${readerId}] Leyendo BD: "${this.databaseValue}"`, 'info');
+    this.emit();
 
-    setTimeout(() => {
-      this.stopRead(readerId, syncEnabled);
+    this.schedule(() => {
+      this.stopRead(readerId, usedSync);
     }, this.readDuration);
   }
 
-  // --- FINALIZAR LECTURA ---
-  stopRead(readerId, syncEnabled = true) {
-    this.updateThreadState(readerId, 'READY');
-    this.addLog(`[${readerId}] Terminó de leer.`);
+  stopRead(readerId, usedSync = true) {
+    this._setThreadState(readerId, 'READY');
+    this.addLog(`[${readerId}] Finalizó su lectura.`, 'info');
 
-    if (syncEnabled) {
+    if (usedSync) {
       this.readCount = Math.max(0, this.readCount - 1);
-
-      // Si es el último lector en salir, libera la BD
       if (this.readCount === 0) {
         const wokenThreadId = this.dbMutex.unlock();
         if (wokenThreadId) {
-          this.addLog(`[BD] Liberada por el último lector. Despertando a ${wokenThreadId}.`);
-          this._resumeWokenThread(wokenThreadId, syncEnabled);
+          this.addLog(
+            `[BD] Liberada por el último lector. Despertando a ${wokenThreadId}.`,
+            'success'
+          );
+          this._resumeWokenThread(wokenThreadId, true);
+          return;
         }
       }
     }
 
-    this.notifyStateChange();
+    this.emit();
   }
 
-  // --- INICIAR ESCRITURA CON DATO PERSONALIZADO ---
   startWrite(writerId, customValue = null, syncEnabled = true) {
-    const writer = this.writers.find(w => w.id === writerId);
+    const writer = this.writers.find((w) => w.id === writerId);
     if (!writer) return false;
 
     if (writer.state.startsWith('BLOCKED') || writer.state === 'WRITING') {
-      this.addLog(`[${writerId}] Ya está ejecutándose o bloqueado.`);
-      this.notifyStateChange();
+      this.addLog(`[${writerId}] Ya está escribiendo o esperando acceso a la BD.`, 'warning');
+      this.emit();
       return false;
     }
+
+    const sanitizedValue =
+      typeof customValue === 'string' && customValue.trim() !== '' ? customValue.trim() : null;
 
     if (syncEnabled) {
       const gotDb = this.dbMutex.lock(writerId);
       if (!gotDb) {
-        this.updateThreadState(writerId, 'BLOCKED_DB');
-        this.addLog(`[${writerId}] BD ocupada. Hilo bloqueado.`);
-        this.notifyStateChange();
+        if (sanitizedValue) {
+          this.pendingWrites.set(writerId, sanitizedValue);
+        }
+        writer.state = 'BLOCKED_DB';
+        this.addLog(
+          `[${writerId}] BD ocupada. Escritor bloqueado en cola FIFO${sanitizedValue ? ` (dato guardado: "${sanitizedValue}")` : ''}.`,
+          'warning'
+        );
+        this.emit();
         return false;
       }
+    } else if (
+      this.readCount > 0 ||
+      this.writers.some((w) => w.state === 'WRITING')
+    ) {
+      this.addLog(
+        `⚠️ Carrera de datos: [${writerId}] escribió sin exclusión mutua con otros hilos activos.`,
+        'error'
+      );
     }
 
-    this._executeWrite(writerId, customValue, syncEnabled);
+    this._executeWrite(writerId, sanitizedValue, syncEnabled);
     return true;
   }
 
-  _executeWrite(writerId, customValue, syncEnabled) {
-    this.updateThreadState(writerId, 'WRITING');
-    
-    // Si el usuario escribió un texto propio, lo usa; de lo contrario usa el valor por defecto
-    const newValue = customValue && customValue.trim() !== '' 
-      ? customValue 
-      : `Dato actualizado por ${writerId} (${new Date().toLocaleTimeString().slice(-5)})`;
+  _executeWrite(writerId, customValue, usedSync) {
+    this._setThreadState(writerId, 'WRITING');
+    this.writeVersion++;
+    const newValue =
+      customValue && customValue.trim() !== ''
+        ? customValue.trim()
+        : `Registro v${this.writeVersion} por ${writerId}`;
 
     this.databaseValue = newValue;
-    this.addLog(`[${writerId}] Escribiendo en BD: "${newValue}"`);
-    this.notifyStateChange();
+    this.addLog(`[${writerId}] Escribiendo en BD: "${newValue}"`, 'success');
+    this.emit();
 
-    setTimeout(() => {
-      this.stopWrite(writerId, syncEnabled);
+    this.schedule(() => {
+      this.stopWrite(writerId, usedSync);
     }, this.writeDuration);
   }
 
-  // --- FINALIZAR ESCRITURA ---
-  stopWrite(writerId, syncEnabled = true) {
-    this.updateThreadState(writerId, 'READY');
-    this.addLog(`[${writerId}] Terminó de escribir.`);
+  stopWrite(writerId, usedSync = true) {
+    this._setThreadState(writerId, 'READY');
+    this.addLog(`[${writerId}] Finalizó su escritura.`, 'info');
 
-    if (syncEnabled) {
-      const wokenThreadId = this.dbMutex.unlock();
+    if (usedSync) {
+      const wokenThreadId = this.dbMutex.unlock(writerId);
       if (wokenThreadId) {
-        this.addLog(`[BD] Liberada por escritor. Despertando a ${wokenThreadId}.`);
-        this._resumeWokenThread(wokenThreadId, syncEnabled);
+        this.addLog(`[BD] Liberada por ${writerId}. Despertando a ${wokenThreadId}.`, 'success');
+        this._resumeWokenThread(wokenThreadId, true);
+        return;
       }
     }
 
-    this.notifyStateChange();
+    this.emit();
   }
 
-  _resumeWokenThread(threadId, syncEnabled) {
-    const isReader = this.readers.some(r => r.id === threadId);
+  _resumeWokenThread(threadId, usedSync) {
+    const isReader = this.readers.some((r) => r.id === threadId);
     if (isReader) {
       this.readCount++;
-      this._executeRead(threadId, syncEnabled);
+      this._executeRead(threadId, usedSync);
+
+      // Si hay más lectores consecutivos al frente de la cola, despertarlos en paralelo
+      while (!this.dbMutex.waitingQueue.isEmpty()) {
+        const nextQueued = this.dbMutex.waitingQueue.peek();
+        if (this.readers.some((r) => r.id === nextQueued)) {
+          this.dbMutex.waitingQueue.dequeue();
+          this.readCount++;
+          this.addLog(`[BD] Lector ${nextQueued} ingresa en paralelo.`, 'info');
+          this._executeRead(nextQueued, usedSync);
+        } else {
+          break;
+        }
+      }
     } else {
-      this._executeWrite(threadId, null, syncEnabled);
+      const savedValue = this.pendingWrites.get(threadId) ?? null;
+      this.pendingWrites.delete(threadId);
+      this._executeWrite(threadId, savedValue, usedSync);
     }
   }
 
-  updateThreadState(id, state) {
-    const r = this.readers.find(x => x.id === id);
+  _setThreadState(id, state) {
+    const r = this.readers.find((x) => x.id === id);
     if (r) r.state = state;
-    const w = this.writers.find(x => x.id === id);
+    const w = this.writers.find((x) => x.id === id);
     if (w) w.state = state;
   }
 
-  addLog(msg) {
-    this.logs.unshift({ time: new Date().toLocaleTimeString(), msg });
-    if (this.logs.length > 15) this.logs.pop();
+  stepAuto(syncEnabled = true) {
+    const readyReaders = this.readers.filter((r) => r.state === 'READY');
+    const readyWriters = this.writers.filter((w) => w.state === 'READY');
+
+    if (readyReaders.length > 0 && (readyWriters.length === 0 || Math.random() < 0.65)) {
+      const pick = readyReaders[Math.floor(Math.random() * readyReaders.length)];
+      return this.startRead(pick.id, syncEnabled);
+    }
+    if (readyWriters.length > 0) {
+      const pick = readyWriters[Math.floor(Math.random() * readyWriters.length)];
+      return this.startWrite(pick.id, null, syncEnabled);
+    }
+    return false;
   }
 
   getState() {
+    const readers = this.readers.map((r) => ({ ...r }));
+    const writers = this.writers.map((w) => ({ ...w }));
     return {
       readCount: this.readCount,
       databaseValue: this.databaseValue,
       isDbLocked: this.dbMutex.isLocked(),
-      readers: [...this.readers],
-      writers: [...this.writers],
-      logs: [...this.logs]
+      dbOwner: this.dbMutex.getOwner(),
+      waitingQueue: this.dbMutex.getWaitingQueue(),
+      readDuration: this.readDuration / 1000,
+      writeDuration: this.writeDuration / 1000,
+      readers,
+      writers,
+      threads: [...readers, ...writers],
+      logs: this.logs.map((l) => ({ ...l })),
     };
   }
 }

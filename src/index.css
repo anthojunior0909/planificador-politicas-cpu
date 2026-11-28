@@ -1,24 +1,120 @@
 @import "tailwindcss";
 
-/* 1. Le decimos a Tailwind v4 que use la clase .dark para sus utilidades dark: */
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:where(.dark, .dark *));
 
-/* 2. REGLAS GLOBALES PARA MODO OSCURO CORREGIDAS (con ! como prefijo) */
-.dark body {
-  @apply bg-gray-900 text-gray-200;
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-cpu-500: oklch(0.60 0.19 258);
+  --color-cpu-600: oklch(0.52 0.20 258);
+  --color-conc-500: oklch(0.58 0.21 292);
+  --color-conc-600: oklch(0.50 0.22 292);
+  --color-ok-500: oklch(0.65 0.18 156);
+  --color-warn-500: oklch(0.75 0.16 74);
+  --color-danger-500: oklch(0.60 0.21 25);
 }
-.dark .bg-white {
-  @apply !bg-gray-800 !border-gray-700 !text-gray-200;
+
+:root {
+  color-scheme: light dark;
+
+  --surface-canvas: light-dark(oklch(0.97 0.004 255), oklch(0.145 0.015 260));
+  --surface-card: light-dark(oklch(1 0 0), oklch(0.195 0.018 260));
+  --surface-subtle: light-dark(oklch(0.955 0.006 255), oklch(0.235 0.018 260));
+  --surface-console: light-dark(oklch(0.18 0.018 260), oklch(0.125 0.016 260));
+
+  --border-default: light-dark(oklch(0.89 0.008 255), oklch(0.30 0.018 260));
+  --border-strong: light-dark(oklch(0.80 0.012 255), oklch(0.38 0.020 260));
+
+  --text-primary: light-dark(oklch(0.20 0.018 260), oklch(0.95 0.006 255));
+  --text-secondary: light-dark(oklch(0.45 0.015 260), oklch(0.72 0.012 255));
+
+  --grid-line: light-dark(oklch(0.86 0.008 255), oklch(0.33 0.018 260));
+
+  --scrollbar-thumb: light-dark(oklch(0.55 0.015 260), oklch(0.58 0.015 260));
+  --scrollbar-track: light-dark(oklch(0.94 0.005 255), oklch(0.21 0.015 260));
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
 }
-.dark .bg-gray-50, .dark .bg-gray-100 {
-  @apply !bg-gray-900 !border-gray-700 !text-gray-300;
+
+@layer base {
+  body {
+    background-color: var(--surface-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
 }
-.dark .border-gray-100, .dark .border-gray-200, .dark .border-gray-300, .dark .border-gray-400 {
-  @apply !border-gray-700;
+
+/* Superficies semánticas reutilizables */
+@utility os-card {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-default);
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px oklch(0 0 0 / 0.04);
 }
-.dark .text-gray-900, .dark .text-gray-800, .dark .text-gray-700, .dark .text-gray-600 {
-  @apply !text-gray-300;
+
+@utility os-subtle {
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border-default);
 }
-.dark .text-gray-500, .dark .text-gray-400 {
-  @apply !text-gray-400;
+
+/* Scrollbar moderna estándar + fallback WebKit aislado */
+.os-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .os-scrollbar {
+    scrollbar-width: auto;
+  }
+  .os-scrollbar::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .os-scrollbar::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+  .os-scrollbar::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Pestañas accesibles basadas en aria-selected con indicador geométrico */
+.os-tab {
+  position: relative;
+}
+
+.os-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.75rem 0;
+  border-block-end: 3px solid currentColor;
+  border-radius: 9999px;
+}
+
+/* Contenedor de tabla responsiva con sticky headers */
+.os-table-region {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+}
+
+.os-table-region table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.os-table-region thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
 }
