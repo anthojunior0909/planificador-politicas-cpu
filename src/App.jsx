@@ -1,6 +1,7 @@
 import { useState, useMemo, useId } from 'react';
-import { Sun, Moon, Cpu, Network } from 'lucide-react';
+import { Sun, Moon, Cpu, Network, HardDrive } from 'lucide-react';
 import { ConcurrencyModule } from './components/concurrency/ConcurrencyModule.jsx';
+import { MemoryModule } from './components/memory/MemoryModule.jsx';
 import { runFCFS } from './algorithms/fcfs.js';
 import { runSPN } from './algorithms/spn.js';
 import { runSRT } from './algorithms/srt.js';
@@ -96,10 +97,16 @@ export default function App() {
     resetSimulation();
   };
 
+  const TABS = ['cpu', 'concurrency', 'memory'];
+
   const handleTabKeyDown = (e) => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault();
-      setActiveTab((prev) => (prev === 'cpu' ? 'concurrency' : 'cpu'));
+      setActiveTab((prev) => {
+        const idx = TABS.indexOf(prev);
+        const delta = e.key === 'ArrowRight' ? 1 : -1;
+        return TABS[(idx + delta + TABS.length) % TABS.length];
+      });
     }
   };
 
@@ -117,7 +124,7 @@ export default function App() {
                 Simulador de Sistemas Operativos
               </h1>
               <p className="text-xs md:text-sm text-slate-500 dark:text-slate-400">
-                Planificación de CPU y Concurrencia de Hilos
+                Planificación de CPU, Concurrencia y Gestión de Memoria
               </p>
             </div>
           </div>
@@ -127,7 +134,7 @@ export default function App() {
               role="tablist"
               aria-label="Módulos del simulador"
               onKeyDown={handleTabKeyDown}
-              className="flex items-center gap-1 os-subtle p-1 rounded-xl"
+              className="flex items-center gap-1 os-subtle p-1 rounded-xl overflow-x-auto"
             >
               <button
                 type="button"
@@ -135,7 +142,7 @@ export default function App() {
                 id="tab-cpu"
                 aria-selected={activeTab === 'cpu'}
                 onClick={() => setActiveTab('cpu')}
-                className={`os-tab flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
+                className={`os-tab flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer shrink-0 ${
                   activeTab === 'cpu'
                     ? 'os-card text-blue-600 dark:text-blue-400'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -149,13 +156,27 @@ export default function App() {
                 id="tab-concurrency"
                 aria-selected={activeTab === 'concurrency'}
                 onClick={() => setActiveTab('concurrency')}
-                className={`os-tab flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
+                className={`os-tab flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer shrink-0 ${
                   activeTab === 'concurrency'
                     ? 'os-card text-violet-600 dark:text-violet-400'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 <Network className="w-4 h-4" /> Concurrencia
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-memory"
+                aria-selected={activeTab === 'memory'}
+                onClick={() => setActiveTab('memory')}
+                className={`os-tab flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer shrink-0 ${
+                  activeTab === 'memory'
+                    ? 'os-card text-teal-600 dark:text-teal-400'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <HardDrive className="w-4 h-4" /> Memoria
               </button>
             </div>
 
@@ -299,6 +320,15 @@ export default function App() {
             hidden={activeTab !== 'concurrency'}
           >
             {activeTab === 'concurrency' && <ConcurrencyModule concurrencyHook={concurrency} />}
+          </div>
+
+          {/* Módulo 3: Gestión de Memoria */}
+          <div
+            role="tabpanel"
+            aria-labelledby="tab-memory"
+            hidden={activeTab !== 'memory'}
+          >
+            {activeTab === 'memory' && <MemoryModule />}
           </div>
         </main>
       </div>
