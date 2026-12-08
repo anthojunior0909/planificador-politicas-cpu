@@ -1,42 +1,74 @@
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { generateColor } from '../utils/colorGenerator.js';
 
+const SAMPLE_PROCESSES = [
+  { id: 'A', tll: 0, servicio: 5, prioridad: 2 },
+  { id: 'B', tll: 1, servicio: 3, prioridad: 1 },
+  { id: 'C', tll: 2, servicio: 6, prioridad: 3 },
+  { id: 'D', tll: 4, servicio: 2, prioridad: 1 },
+  { id: 'E', tll: 5, servicio: 4, prioridad: 2 },
+];
+
 export function useProcessManager() {
-    const [processes, setProcesses] = useState([]);
+  const [processes, setProcesses] = useState([]);
 
-    const addProcess = (newProcess) => {
-        setProcesses((prev) => {
-            // Validar que no se repitan los IDs
-            if (prev.some((p) => p.id === newProcess.id)) {
-                alert(`El proceso con ID "${newProcess.id}" ya existe.`);
-                return prev;
-            }
-            return [...prev, {
-                ...newProcess,
-                restante: newProcess.servicio,
-                color: newProcess.color || generateColor(prev.length)
-            }];
-        });
-    };
+  const addProcess = useCallback((newProcess) => {
+    const normalizedId = String(newProcess.id || '').trim().toUpperCase();
+    if (!normalizedId) {
+      return { ok: false, error: 'El ID del proceso es obligatorio.' };
+    }
 
-    const loadBulkProcesses = (loadedProcesses) => {
-        // Al cargar un archivo, reemplazamos la lista actual
-        setProcesses(loadedProcesses);
-    };
+    if (processes.some((p) => p.id === normalizedId)) {
+      return { ok: false, error: `El proceso con ID "${normalizedId}" ya existe.` };
+    }
 
-    const removeProcess = (id) => {
-        setProcesses((prev) => prev.filter((p) => p.id !== id));
-    };
+    setProcesses((prev) => {
+      if (prev.some((p) => p.id === normalizedId)) {
+        return prev;
+      }
+      return [
+        ...prev,
+        {
+          ...newProcess,
+          id: normalizedId,
+          restante: newProcess.servicio,
+          prioridad: newProcess.prioridad ?? 1,
+          color: newProcess.color || generateColor(prev.length),
+        },
+      ];
+    });
 
-    const clearAllProcesses = () => {
-        setProcesses([]);
-    };
+    return { ok: true, error: null };
+  }, [processes]);
 
-    return {
-        processes,
-        addProcess,
-        loadBulkProcesses,
-        removeProcess,
-        clearAllProcesses
-    };
+  const loadBulkProcesses = useCallback((loadedProcesses) => {
+    setProcesses(loadedProcesses);
+  }, []);
+
+  const loadSampleProcesses = useCallback(() => {
+    setProcesses(
+      SAMPLE_PROCESSES.map((p, idx) => ({
+        ...p,
+        restante: p.servicio,
+        color: generateColor(idx),
+      }))
+    );
+  }, []);
+
+  const removeProcess = useCallback((id) => {
+    setProcesses((prev) => prev.filter((p) => p.id !== id));
+  }, []);
+
+  const clearAllProcesses = useCallback(() => {
+    setProcesses([]);
+  }, []);
+
+  return {
+    processes,
+    addProcess,
+    loadBulkProcesses,
+    loadSampleProcesses,
+    removeProcess,
+    clearAllProcesses,
+  };
 }

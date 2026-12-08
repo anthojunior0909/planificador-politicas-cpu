@@ -3,11 +3,26 @@ import { PriorityQueue } from '../datastructures/PriorityQueue.js';
 import { calculatePreemptiveMetrics, calculateAverages } from '../utils/metrics.js';
 
 export function runSRT(processes) {
-  const pendingQueue = new Queue();
-  const sorted = JSON.parse(JSON.stringify(processes)).sort((a, b) => a.tll - b.tll);
-  sorted.forEach(p => pendingQueue.enqueue({ ...p, ti: null, tf: null, te: 0, lastExitedTime: null }));
+  if (!Array.isArray(processes) || processes.length === 0) {
+    return { history: [], results: [], averages: calculateAverages([], []) };
+  }
 
-  // Ordena por menor tiempo restante
+  const pendingQueue = new Queue();
+  const sorted = processes
+    .filter((p) => p && Number.isFinite(p.tll) && p.tll >= 0 && Number.isFinite(p.servicio) && p.servicio > 0)
+    .map((p) => ({
+      ...p,
+      restante: p.servicio,
+      prioridad: p.prioridad ?? 1,
+      ti: null,
+      tf: null,
+      te: 0,
+      lastExitedTime: null,
+    }))
+    .sort((a, b) => a.tll - b.tll);
+
+  sorted.forEach((p) => pendingQueue.enqueue(p));
+
   const readyQueue = new PriorityQueue((a, b) => a.restante - b.restante || a.tll - b.tll);
   const history = [];
   const results = [];
@@ -28,23 +43,22 @@ export function runSRT(processes) {
       pendingQueue.enqueue(tempPending.dequeue());
     }
 
-    // Evaluación de expulsión
     if (!readyQueue.isEmpty()) {
       const candidate = readyQueue.peek();
       if (currentProcess !== null && candidate.restante < currentProcess.restante) {
         currentProcess.lastExitedTime = currentTime;
-        readyQueue.enqueue(currentProcess); 
+        readyQueue.enqueue(currentProcess);
         currentProcess = null;
       }
     }
 
     if (currentProcess === null && !readyQueue.isEmpty()) {
       currentProcess = readyQueue.dequeue();
-      
+
       if (currentProcess.ti === null) {
         currentProcess.ti = currentTime;
       } else if (currentProcess.lastExitedTime !== null) {
-        currentProcess.te += (currentTime - currentProcess.lastExitedTime);
+        currentProcess.te += currentTime - currentProcess.lastExitedTime;
         currentProcess.lastExitedTime = null;
       }
     }
@@ -60,9 +74,12 @@ export function runSRT(processes) {
 
       if (currentProcess.restante === 0) {
         currentProcess.tf = currentTime + 1;
-        
-        const metrics = calculatePreemptiveMetrics(currentProcess.ti, currentProcess.tll, currentProcess.te, currentProcess.tf);
-        
+        const metrics = calculatePreemptiveMetrics(
+          currentProcess.ti,
+          currentProcess.tll,
+          currentProcess.te,
+          currentProcess.tf
+        );
         results.push({ ...currentProcess, ...metrics });
         currentProcess = null;
       }
@@ -72,5 +89,5 @@ export function runSRT(processes) {
   }
 
   results.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
-  return { history, results, averages: calculateAverages(results) };
+  return { history, results, averages: calculateAverages(results, history) };
 }

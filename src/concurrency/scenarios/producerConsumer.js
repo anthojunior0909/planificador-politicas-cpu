@@ -1,177 +1,165 @@
+import { BaseSimulation } from '../BaseSimulation.js';
+import { Mutex } from '../Mutex.js';
 import { Semaphore } from '../Semaphore.js';
 
-export class ProducerConsumerSimulation {
+export class ProducerConsumerSimulation extends BaseSimulation {
   constructor(onStateChange = null, bufferSize = 5) {
-    this.onStateChange = onStateChange;
+    super(onStateChange);
     this.bufferSize = bufferSize;
-    this.buffer = new Array(bufferSize).fill(null);
+    this.produceDuration = 1000;
+    this.consumeDuration = 1000;
+    this.empty = new Semaphore(bufferSize, 'empty');
+    this.full = new Semaphore(0, 'full');
+    this.mutex = new Mutex('buffer_mutex');
+    this._initState();
+  }
+
+  _initState() {
+    this.buffer = new Array(this.bufferSize).fill(null);
     this.in = 0;
     this.out = 0;
-
-    // Control de Mutex y Cola de Espera
-    this.mutexLocked = false;
-    this.mutexOwner = null;
-    this.mutexQueue = [];
-
-    // Semáforos contadores
-    this.empty = new Semaphore(bufferSize); // Vacíos
-    this.full = new Semaphore(0);           // Llenos
-
-    this.produceDuration = 1000; // 1s
-    this.consumeDuration = 1000; // 1s
-
+    this.empty.reset(this.bufferSize);
+    this.full.reset(0);
+    this.mutex.reset();
     this.producers = [
       { id: 'P1', state: 'READY' },
-      { id: 'P2', state: 'READY' }
+      { id: 'P2', state: 'READY' },
     ];
     this.consumers = [
       { id: 'C1', state: 'READY' },
-      { id: 'C2', state: 'READY' }
+      { id: 'C2', state: 'READY' },
     ];
-
-    this.logs = [];
     this.itemCounter = 1;
-    this._syncSemaphoresWithBuffer();
+    this.producedTotal = 0;
+    this.consumedTotal = 0;
+    this.logs = [];
+    this._snapshot = null;
   }
 
-  notifyStateChange() {
-    if (this.onStateChange) {
-      this.onStateChange(this.getState());
-    }
-  }
-
-  // Sincroniza los valores de los semáforos con el estado real del buffer
-  _syncSemaphoresWithBuffer() {
-    const emptyCount = this.getEmptyCount();
-    const fullCount = this.getFullCount();
-
-    this.empty.value = emptyCount;
-    this.full.value = fullCount;
-
-    // Si hay espacios vacíos, desbloquea productores
-    if (emptyCount > 0) {
-      this.producers.forEach(p => {
-        if (p.state === 'BLOCKED_EMPTY') p.state = 'READY';
-      });
-    }
-
-    // Si hay elementos llenos, desbloquea consumidores
-    if (fullCount > 0) {
-      this.consumers.forEach(c => {
-        if (c.state === 'BLOCKED_FULL') c.state = 'READY';
-      });
-    }
-  }
-
-  getEmptyCount() {
-    return this.buffer.filter(slot => slot === null).length;
-  }
-
-  getFullCount() {
-    return this.buffer.filter(slot => slot !== null).length;
+  reset() {
+    this.clearTimers();
+    this._initState();
+    this.addLog('Simulación Productor-Consumidor reiniciada.', 'info');
+    this.emit();
   }
 
   setDurations(produceSec, consumeSec) {
-    this.produceDuration = Math.max(0.5, produceSec) * 1000;
-    this.consumeDuration = Math.max(0.5, consumeSec) * 1000;
+    if (Number.isFinite(produceSec)) {
+      this.produceDuration = Math.max(0.5, produceSec) * 1000;
+    }
+    if (Number.isFinite(consumeSec)) {
+      this.consumeDuration = Math.max(0.5, consumeSec) * 1000;
+    }
+    this.emit();
   }
 
-  // --- ACCIÓN DE PRODUCCIÓN ---
-  produceItem(producerId, syncEnabled = true) {
-    const producer = this.producers.find(p => p.id === producerId);
-    if (!producer) return false;
+  getEmptyCount() {
+    return this.buffer.filter((slot) => slot === null).length;
+  }
 
-    if (producer.state === 'RUNNING') return false;
+  getFullCount() {
+    return this.buffer.filter((slot) => slot !== null).length;
+  }
+
+  produceItem(producerId, syncEnabled = true) {
+    const producer = this.producers.find((p) => p.id === producerId);
+    if (!producer) return false;
+    if (producer.state === 'RUNNING' || producer.state.startsWith('BLOCKED')) {
+      return false;
+    }
 
     if (syncEnabled) {
-      // Sincronizar antes de evaluar la condición
-      this._syncSemaphoresWithBuffer();
-
-      // 1. Verificar si realmente hay espacio en el buffer
-      if (this.getEmptyCount() === 0) {
-        this.updateThreadState(producerId, 'BLOCKED_EMPTY');
-        this.addLog(`[${producerId}] Buffer totalmente lleno (5/5). Bloqueado en 'empty'.`);
-        this.notifyStateChange();
+      const gotSlot = this.empty.wait(producerId);
+      if (!gotSlot) {
+        producer.state = 'BLOCKED_EMPTY';
+        this.addLog(
+          `[${producerId}] Buffer lleno (${this.getFullCount()}/${this.bufferSize}). Bloqueado en semáforo 'empty'.`,
+          'warning'
+        );
+        this.emit();
         return false;
       }
 
-      // 2. Intentar tomar Mutex
-      if (this.mutexLocked) {
-        if (!this.mutexQueue.includes(producerId)) {
-          this.mutexQueue.push(producerId);
-        }
-        this.updateThreadState(producerId, 'BLOCKED_MUTEX');
-        this.addLog(`[${producerId}] Sección Crítica ocupada. En cola esperando Mutex...`);
-        this.notifyStateChange();
+      const gotMutex = this.mutex.lock(producerId);
+      if (!gotMutex) {
+        producer.state = 'BLOCKED_MUTEX';
+        this.addLog(
+          `[${producerId}] Sección crítica ocupada por ${this.mutex.getOwner()}. En cola FIFO del Mutex.`,
+          'warning'
+        );
+        this.emit();
         return false;
       }
-
-      this.mutexLocked = true;
-      this.mutexOwner = producerId;
-    } else if (this.getFullCount() >= this.bufferSize) {
-      this.addLog(`⚠️ Carrera de datos: ${producerId} sobreescribió un ítem no consumido.`);
+    } else if (this.buffer[this.in] !== null) {
+      this.addLog(
+        `⚠️ Carrera de datos: ${producerId} sobrescribió ${this.buffer[this.in]} en ranura [${this.in}].`,
+        'error'
+      );
     }
 
     this._startProduction(producerId, syncEnabled);
     return true;
   }
 
-  _startProduction(producerId, syncEnabled) {
+  _startProduction(producerId, usedSync) {
     const item = `Item #${this.itemCounter++}`;
-    this.buffer[this.in] = item;
+    const slotIndex = this.in;
+    this.buffer[slotIndex] = item;
     this.in = (this.in + 1) % this.bufferSize;
+    this.producedTotal++;
 
-    this.updateThreadState(producerId, 'RUNNING');
-    this.addLog(`[${producerId}] Produciendo ${item} (${this.produceDuration / 1000}s)...`);
-    this.notifyStateChange();
+    this._setThreadState(producerId, 'RUNNING');
+    this.addLog(
+      `[${producerId}] Produciendo ${item} en ranura [${slotIndex}] (${(this.produceDuration / 1000).toFixed(1)}s).`,
+      'success'
+    );
+    this.emit();
 
-    setTimeout(() => {
-      this.updateThreadState(producerId, 'READY');
-
-      if (syncEnabled) {
-        this._syncSemaphoresWithBuffer();
-        this._releaseMutexAndCheckNext(syncEnabled);
+    this.schedule(() => {
+      this._setThreadState(producerId, 'READY');
+      if (usedSync) {
+        this._finishCriticalSection(producerId, 'PRODUCE');
+      } else {
+        this.emit();
       }
-
-      this.notifyStateChange();
     }, this.produceDuration);
   }
 
-  // --- ACCIÓN DE CONSUMO ---
   consumeItem(consumerId, syncEnabled = true) {
-    const consumer = this.consumers.find(c => c.id === consumerId);
+    const consumer = this.consumers.find((c) => c.id === consumerId);
     if (!consumer) return false;
-
-    if (consumer.state === 'RUNNING') return false;
+    if (consumer.state === 'RUNNING' || consumer.state.startsWith('BLOCKED')) {
+      return false;
+    }
 
     if (syncEnabled) {
-      // Sincronizar antes de evaluar
-      this._syncSemaphoresWithBuffer();
-
-      // 1. Verificar si hay elementos para consumir
-      if (this.getFullCount() === 0) {
-        this.updateThreadState(consumerId, 'BLOCKED_FULL');
-        this.addLog(`[${consumerId}] Buffer totalmente vacío (0/5). Bloqueado en 'full'.`);
-        this.notifyStateChange();
+      const gotItem = this.full.wait(consumerId);
+      if (!gotItem) {
+        consumer.state = 'BLOCKED_FULL';
+        this.addLog(
+          `[${consumerId}] Buffer vacío (0/${this.bufferSize}). Bloqueado en semáforo 'full'.`,
+          'warning'
+        );
+        this.emit();
         return false;
       }
 
-      // 2. Intentar tomar Mutex
-      if (this.mutexLocked) {
-        if (!this.mutexQueue.includes(consumerId)) {
-          this.mutexQueue.push(consumerId);
-        }
-        this.updateThreadState(consumerId, 'BLOCKED_MUTEX');
-        this.addLog(`[${consumerId}] Sección Crítica ocupada. En cola esperando Mutex...`);
-        this.notifyStateChange();
+      const gotMutex = this.mutex.lock(consumerId);
+      if (!gotMutex) {
+        consumer.state = 'BLOCKED_MUTEX';
+        this.addLog(
+          `[${consumerId}] Sección crítica ocupada por ${this.mutex.getOwner()}. En cola FIFO del Mutex.`,
+          'warning'
+        );
+        this.emit();
         return false;
       }
-
-      this.mutexLocked = true;
-      this.mutexOwner = consumerId;
-    } else if (this.getFullCount() === 0) {
-      this.addLog(`⚠️ Carrera de datos: ${consumerId} intentó consumir de un buffer vacío.`);
-      this.notifyStateChange();
+    } else if (this.buffer[this.out] === null) {
+      this.addLog(
+        `⚠️ Carrera de datos: ${consumerId} leyó una ranura vacía [${this.out}].`,
+        'error'
+      );
+      this.emit();
       return false;
     }
 
@@ -179,70 +167,115 @@ export class ProducerConsumerSimulation {
     return true;
   }
 
-  _startConsumption(consumerId, syncEnabled) {
-    const item = this.buffer[this.out];
-    this.buffer[this.out] = null;
+  _startConsumption(consumerId, usedSync) {
+    const slotIndex = this.out;
+    const item = this.buffer[slotIndex];
+    this.buffer[slotIndex] = null;
     this.out = (this.out + 1) % this.bufferSize;
+    this.consumedTotal++;
 
-    this.updateThreadState(consumerId, 'RUNNING');
-    this.addLog(`[${consumerId}] Consumiendo ${item || 'Ítem'} (${this.consumeDuration / 1000}s)...`);
-    this.notifyStateChange();
+    this._setThreadState(consumerId, 'RUNNING');
+    this.addLog(
+      `[${consumerId}] Consumiendo ${item ?? 'Ranura vacía'} de [${slotIndex}] (${(this.consumeDuration / 1000).toFixed(1)}s).`,
+      'info'
+    );
+    this.emit();
 
-    setTimeout(() => {
-      this.updateThreadState(consumerId, 'READY');
-
-      if (syncEnabled) {
-        this._syncSemaphoresWithBuffer();
-        this._releaseMutexAndCheckNext(syncEnabled);
+    this.schedule(() => {
+      this._setThreadState(consumerId, 'READY');
+      if (usedSync) {
+        this._finishCriticalSection(consumerId, 'CONSUME');
+      } else {
+        this.emit();
       }
-
-      this.notifyStateChange();
     }, this.consumeDuration);
   }
 
-  // Libera el Mutex y transfiere el control inmediatamente al siguiente hilo en cola
-  _releaseMutexAndCheckNext(syncEnabled) {
-    this.mutexLocked = false;
-    this.mutexOwner = null;
+  _finishCriticalSection(threadId, operation) {
+    const nextMutexOwner = this.mutex.unlock(threadId);
 
-    if (this.mutexQueue.length > 0) {
-      const nextThreadId = this.mutexQueue.shift();
-      this.mutexLocked = true;
-      this.mutexOwner = nextThreadId;
-
-      this.addLog(`[Mutex] Cerrojo liberado y transferido automáticamente a ${nextThreadId}.`);
-
-      if (nextThreadId.startsWith('P')) {
-        this._startProduction(nextThreadId, syncEnabled);
-      } else if (nextThreadId.startsWith('C')) {
-        this._startConsumption(nextThreadId, syncEnabled);
+    // Señalizar el semáforo opuesto tras liberar la sección crítica
+    const wokenBySem = operation === 'PRODUCE' ? this.full.signal() : this.empty.signal();
+    if (wokenBySem) {
+      this.addLog(
+        `[Semáforo ${operation === 'PRODUCE' ? 'full' : 'empty'}] Despertó a ${wokenBySem}.`,
+        'info'
+      );
+      const gotMutex = this.mutex.lock(wokenBySem);
+      if (gotMutex) {
+        this._dispatchThread(wokenBySem, true);
+      } else {
+        this._setThreadState(wokenBySem, 'BLOCKED_MUTEX');
       }
+    }
+
+    if (nextMutexOwner) {
+      this.addLog(`[Mutex] Cerrojo transferido automáticamente a ${nextMutexOwner}.`, 'info');
+      this._dispatchThread(nextMutexOwner, true);
+      return;
+    }
+
+    this.emit();
+  }
+
+  _dispatchThread(threadId, usedSync) {
+    if (threadId.startsWith('P')) {
+      this._startProduction(threadId, usedSync);
+    } else if (threadId.startsWith('C')) {
+      this._startConsumption(threadId, usedSync);
     }
   }
 
-  updateThreadState(id, state) {
-    const p = this.producers.find(x => x.id === id);
+  _setThreadState(id, state) {
+    const p = this.producers.find((x) => x.id === id);
     if (p) p.state = state;
-    const c = this.consumers.find(x => x.id === id);
+    const c = this.consumers.find((x) => x.id === id);
     if (c) c.state = state;
   }
 
-  addLog(msg) {
-    this.logs.unshift({ time: new Date().toLocaleTimeString(), msg });
-    if (this.logs.length > 15) this.logs.pop();
+  stepAuto(syncEnabled = true) {
+    const readyProducers = this.producers.filter((p) => p.state === 'READY');
+    const readyConsumers = this.consumers.filter((c) => c.state === 'READY');
+    const fullCount = this.getFullCount();
+
+    const preferProduce =
+      fullCount === 0 || (fullCount < this.bufferSize && Math.random() < 0.55);
+
+    if (preferProduce && readyProducers.length > 0) {
+      return this.produceItem(readyProducers[0].id, syncEnabled);
+    }
+    if (readyConsumers.length > 0) {
+      return this.consumeItem(readyConsumers[0].id, syncEnabled);
+    }
+    if (readyProducers.length > 0) {
+      return this.produceItem(readyProducers[0].id, syncEnabled);
+    }
+    return false;
   }
 
   getState() {
-    this._syncSemaphoresWithBuffer();
+    const producers = this.producers.map((p) => ({ ...p }));
+    const consumers = this.consumers.map((c) => ({ ...c }));
     return {
       buffer: [...this.buffer],
+      inPointer: this.in,
+      outPointer: this.out,
       count: this.getFullCount(),
-      emptyValue: this.getEmptyCount(),
-      fullValue: this.getFullCount(),
-      isMutexLocked: this.mutexLocked,
-      producers: [...this.producers],
-      consumers: [...this.consumers],
-      logs: [...this.logs]
+      emptyValue: Math.max(0, this.empty.getValue()),
+      fullValue: Math.max(0, this.full.getValue()),
+      emptyRaw: this.empty.getValue(),
+      fullRaw: this.full.getValue(),
+      isMutexLocked: this.mutex.isLocked(),
+      mutexOwner: this.mutex.getOwner(),
+      mutexQueue: this.mutex.getWaitingQueue(),
+      produceDuration: this.produceDuration / 1000,
+      consumeDuration: this.consumeDuration / 1000,
+      producedTotal: this.producedTotal,
+      consumedTotal: this.consumedTotal,
+      producers,
+      consumers,
+      threads: [...producers, ...consumers],
+      logs: this.logs.map((l) => ({ ...l })),
     };
   }
 }
