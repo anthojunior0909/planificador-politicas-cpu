@@ -1,49 +1,98 @@
-import { Mutex } from '../Mutex.js';
+import { BaseSimulation } from '../BaseSimulation.js';
 import { Semaphore } from '../Semaphore.js';
 
-export class CigaretteSmokersSimulation {
-  constructor() {
-    // Semáforos para cada ingrediente que falta en la mesa
+export class CigaretteSmokersSimulation extends BaseSimulation {
+  constructor(onStateChange = null) {
+    super(onStateChange);
+    this.smokeDuration = 2500;
     this.smokersSem = {
-      tobacco: new Semaphore(0), // Faltaba tabaco -> Despierta al fumador con Tabaco
-      paper: new Semaphore(0),   // Faltaba papel -> Despierta al fumador con Papel
-      match: new Semaphore(0)    // Faltaban fósforos -> Despierta al fumador con Fósforos
+      tobacco: new Semaphore(0, 'smoker_tobacco'),
+      paper: new Semaphore(0, 'smoker_paper'),
+      match: new Semaphore(0, 'smoker_match'),
     };
+    this.agentSem = new Semaphore(1, 'agent');
+    this._initState();
+  }
 
-    // Semáforo para notificar al agente que la mesa está libre
-    this.agentSem = new Semaphore(1);
-    this.mutex = new Mutex();
+  _initState() {
+    this.smokersSem.tobacco.reset(0);
+    this.smokersSem.paper.reset(0);
+    this.smokersSem.match.reset(0);
+    this.agentSem.reset(1);
 
-    this.tableIngredients = []; // Ingredeintes actuales en la mesa
-    this.agentState = 'WAITING'; // 'WAITING', 'PLACING_INGREDIENTS'
-    
+    this.tableIngredients = [];
+    this.agentState = 'READY';
+    this.missingKey = null;
+    this.roundsCompleted = 0;
+
     this.smokers = [
-      { id: 'Fumador_Tabaco', has: 'Tabaco', needs: ['Papel', 'Fósforos'], state: 'WAITING' },
-      { id: 'Fumador_Papel', has: 'Papel', needs: ['Tabaco', 'Fósforos'], state: 'WAITING' },
-      { id: 'Fumador_Fósforos', has: 'Fósforos', needs: ['Tabaco', 'Papel'], state: 'WAITING' }
+      {
+        id: 'Fumador_Tabaco',
+        key: 'tobacco',
+        has: 'Tabaco',
+        needs: ['Papel', 'Fósforos'],
+        state: 'WAITING',
+        smokedCount: 0,
+      },
+      {
+        id: 'Fumador_Papel',
+        key: 'paper',
+        has: 'Papel',
+        needs: ['Tabaco', 'Fósforos'],
+        state: 'WAITING',
+        smokedCount: 0,
+      },
+      {
+        id: 'Fumador_Fósforos',
+        key: 'match',
+        has: 'Fósforos',
+        needs: ['Tabaco', 'Papel'],
+        state: 'WAITING',
+        smokedCount: 0,
+      },
     ];
 
     this.logs = [];
+    this._snapshot = null;
   }
 
-  // Evento: El Agente coloca 2 ingredientes aleatorios en la mesa
-  agentPlacesIngredients(syncEnabled = true) {
+  reset() {
+    this.clearTimers();
+    this._initState();
+    this.addLog('Simulación de Fumadores reiniciada. Agente listo.', 'info');
+    this.emit();
+  }
+
+  setSmokeDuration(seconds) {
+    if (Number.isFinite(seconds)) {
+      this.smokeDuration = Math.max(0.5, seconds) * 1000;
+    }
+    this.emit();
+  }
+
+  agentPlacesIngredients(syncEnabled = true, forcedMissingKey = null) {
     if (syncEnabled) {
-      const canPlace = this.agentSem.wait('Agente');
-      if (!canPlace) {
-        this.addLog(`[Agente] Esperando a que un fumador termine de fumar.`);
+      // tryWait() evita corromper agentSem a valores negativos si el usuario hace clic repetidas veces
+      if (!this.agentSem.tryWait()) {
+        this.addLog(
+          '[Agente] Esperando a que el fumador termine y señalice agentSem.',
+          'warning'
+        );
+        this.emit();
         return false;
       }
     }
 
-    this.agentState = 'PLACING_INGREDIENTS';
-    
-    // Elegimos aleatoriamente el ingrediente que NO estará en la mesa
-    const options = ['tobacco', 'paper', 'match'];
-    const missingIndex = Math.floor(Math.random() * 3);
-    const missingIngredient = options[missingIndex];
+    this.agentState = 'WAITING_SMOKER';
 
-    // Los dos ingredientes en la mesa son los que no son missingIngredient
+    const options = ['tobacco', 'paper', 'match'];
+    const missingIngredient =
+      forcedMissingKey && options.includes(forcedMissingKey)
+        ? forcedMissingKey
+        : options[Math.floor(Math.random() * 3)];
+
+    this.missingKey = missingIngredient;
+
     if (missingIngredient === 'tobacco') {
       this.tableIngredients = ['Papel', 'Fósforos'];
     } else if (missingIngredient === 'paper') {
@@ -52,68 +101,111 @@ export class CigaretteSmokersSimulation {
       this.tableIngredients = ['Tabaco', 'Papel'];
     }
 
-    this.addLog(`[Agente] Puso en la mesa: ${this.tableIngredients.join(' y ')}.`);
+    this.addLog(`[Agente] Colocó en la mesa: ${this.tableIngredients.join(' y ')}.`, 'info');
 
     if (syncEnabled) {
-      // Notificamos al semáforo del fumador que posee el ingrediente faltante
       this.smokersSem[missingIngredient].signal();
+      this.emit();
     } else {
-      // Sin Sincronización: Todos intentan tomar los ingredientes al tiempo (Condición de Carrera)
-      this.addLog(`⚠️ Condición de Carrera: Todos los fumadores se abalanzan sobre la mesa.`);
+      this.addLog(
+        '⚠️ Condición de Carrera: Sin semáforos, todos los fumadores disputan la mesa.',
+        'error'
+      );
       const winnerIndex = Math.floor(Math.random() * 3);
       this.smokerSmokes(winnerIndex, false);
     }
 
-    this.agentState = 'WAITING';
     return true;
   }
 
-  // Intenta hacer fumar a un fumador específico
   smokerSmokes(smokerIndex, syncEnabled = true) {
     const s = this.smokers[smokerIndex];
+    if (!s) return false;
 
-    if (syncEnabled) {
-      // Determinamos cuál es el semáforo de este fumador
-      const key = s.has === 'Tabaco' ? 'tobacco' : s.has === 'Papel' ? 'paper' : 'match';
-      
-      // Verificamos si este fumador fue notificado
-      if (this.smokersSem[key].getValue() <= 0) {
-        this.addLog(`[${s.id}] No tiene los ingredientes que necesita en la mesa.`);
-        return false;
-      }
-
-      this.smokersSem[key].wait(s.id);
+    if (s.state === 'SMOKING') {
+      this.addLog(`[${s.id}] Ya está fumando actualmente.`, 'warning');
+      this.emit();
+      return false;
     }
 
-    // --- SECCIÓN CRÍTICA ---
-    s.state = 'SMOKING';
-    this.addLog(`[${s.id}] Tomó ${this.tableIngredients.join(' y ')} de la mesa. Armó su cigarrillo y ¡Está Fumando! 🚬`);
-    this.tableIngredients = [];
-
-    setTimeout(() => {
-      s.state = 'WAITING';
-      this.addLog(`[${s.id}] Terminó de fumar.`);
-      
-      if (syncEnabled) {
-        // Notifica al Agente para que vuelva a colocar ingredientes
-        this.agentSem.signal();
+    if (syncEnabled) {
+      if (!this.smokersSem[s.key].tryWait()) {
+        this.addLog(
+          `[${s.id}] Bloqueado: no están los ingredientes que necesita (${s.needs.join(' + ')}).`,
+          'warning'
+        );
+        this.emit();
+        return false;
       }
-    }, 2500);
+    } else if (this.tableIngredients.length === 0) {
+      this.addLog(`[${s.id}] La mesa está vacía.`, 'warning');
+      this.emit();
+      return false;
+    }
+
+    const taken = [...this.tableIngredients];
+    s.state = 'SMOKING';
+    s.smokedCount++;
+    this.tableIngredients = [];
+    this.missingKey = null;
+
+    this.addLog(
+      `[${s.id}] Tomó ${taken.join(' y ')}. Armó su cigarrillo y está fumando (${(this.smokeDuration / 1000).toFixed(1)}s).`,
+      'success'
+    );
+    this.emit();
+
+    this.schedule(() => {
+      s.state = 'WAITING';
+      this.roundsCompleted++;
+      this.addLog(`[${s.id}] Terminó de fumar y notificó al Agente.`, 'info');
+
+      if (syncEnabled) {
+        this.agentSem.signal();
+        this.agentState = 'READY';
+      } else {
+        this.agentState = 'READY';
+      }
+      this.emit();
+    }, this.smokeDuration);
 
     return true;
   }
 
-  addLog(msg) {
-    this.logs.unshift({ time: new Date().toLocaleTimeString(), msg });
-    if (this.logs.length > 15) this.logs.pop();
+  stepAuto(syncEnabled = true) {
+    // Si hay ingredientes en la mesa, despertar al fumador correspondiente
+    if (this.tableIngredients.length > 0 && this.missingKey) {
+      const idx = this.smokers.findIndex((s) => s.key === this.missingKey);
+      if (idx !== -1) {
+        return this.smokerSmokes(idx, syncEnabled);
+      }
+    }
+    // Si nadie está fumando y el agente puede colocar, colocar ingredientes
+    if (!this.smokers.some((s) => s.state === 'SMOKING')) {
+      return this.agentPlacesIngredients(syncEnabled);
+    }
+    return false;
   }
 
   getState() {
+    const smokers = this.smokers.map((s) => ({ ...s, needs: [...s.needs] }));
     return {
       tableIngredients: [...this.tableIngredients],
       agentState: this.agentState,
-      smokers: [...this.smokers],
-      logs: [...this.logs]
+      agentSemValue: this.agentSem.getValue(),
+      smokersSemValues: {
+        tobacco: this.smokersSem.tobacco.getValue(),
+        paper: this.smokersSem.paper.getValue(),
+        match: this.smokersSem.match.getValue(),
+      },
+      smokeDuration: this.smokeDuration / 1000,
+      roundsCompleted: this.roundsCompleted,
+      smokers,
+      threads: [
+        { id: 'Agente', state: this.agentState === 'READY' ? 'READY' : 'WAITING' },
+        ...smokers.map((s) => ({ id: s.id, state: s.state })),
+      ],
+      logs: this.logs.map((l) => ({ ...l })),
     };
   }
 }
