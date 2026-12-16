@@ -7,6 +7,8 @@ import { MemoryTimelineChart } from './MemoryTimelineChart.jsx';
 import { MemoryMetricsPanel } from './MemoryMetricsPanel.jsx';
 import { MemoryResultsTable } from './MemoryResultsTable.jsx';
 import { SimulationControls } from '../SimulationControls.jsx';
+import { ResourceMonitorBar } from '../ResourceMonitorBar.jsx';
+import { PolicyComparator } from '../PolicyComparator.jsx';
 import { useSimulation } from '../../hooks/useSimulation.js';
 
 export const MemoryModule = () => {
@@ -40,6 +42,16 @@ export const MemoryModule = () => {
         : 0;
 
   const visibleTimeline = isPlaying ? timeline.slice(0, currentStep + 1) : timeline;
+  const safeSelectedIdx =
+    visibleTimeline.length > 0 ? Math.min(activeIndex, visibleTimeline.length - 1) : 0;
+  const activeStep = visibleTimeline[safeSelectedIdx] || null;
+  const cpuBusyUntilStep = activeStep
+    ? visibleTimeline.slice(0, safeSelectedIdx + 1).filter((s) => s.metrics.cpuBusy).length
+    : 0;
+  const liveCpuPct =
+    activeStep && safeSelectedIdx >= 0
+      ? Number(((cpuBusyUntilStep / (safeSelectedIdx + 1)) * 100).toFixed(2))
+      : 0;
 
   const handleApplyPreset = (preset) => {
     setConfig({
@@ -122,9 +134,27 @@ export const MemoryModule = () => {
             onSpeedChange={setSpeed}
           />
 
+          {activeStep && (
+            <ResourceMonitorBar
+              title={`Monitor de Recursos del S.O. (t = ${activeStep.timeLabel}s)`}
+              cpu={{
+                percent: liveCpuPct,
+                detail: `${activeStep.metrics.cpuBusy ? 'CPU Activa' : 'CPU Ociosa'} · ${activeStep.metrics.residentCount} proceso(s) en memoria`,
+              }}
+              memory={{
+                percent: activeStep.metrics.occupiedPct,
+                detail: `Total: ${activeStep.metrics.occupiedK}/${activeStep.metrics.totalMemory}K · Usuario (sin S.O.): ${activeStep.metrics.userOccupiedK}/${activeStep.metrics.userMemoryTotal}K (${activeStep.metrics.userOccupiedPct}%)`,
+              }}
+              badges={[
+                { label: 'En Espera', value: activeStep.metrics.waitingCount },
+                { label: 'Pico Mem.', value: `${simulation.averages.peakOccupiedPct}%` },
+              ]}
+            />
+          )}
+
           <MemoryMetricsPanel
             timeline={visibleTimeline}
-            selectedIndex={Math.min(activeIndex, visibleTimeline.length - 1)}
+            selectedIndex={safeSelectedIdx}
             onSelectStep={(idx) => setInspectedStep(idx)}
           />
 
@@ -134,11 +164,13 @@ export const MemoryModule = () => {
             osSize={simulation.osSize}
             partitions={simulation.partitions}
             mode={config.mode}
-            selectedIndex={Math.min(activeIndex, visibleTimeline.length - 1)}
+            selectedIndex={safeSelectedIdx}
             onSelectStep={(idx) => setInspectedStep(idx)}
           />
 
           <MemoryResultsTable results={simulation.results} averages={simulation.averages} />
+
+          <PolicyComparator mode="memory" jobs={jobs} memoryConfig={config} />
         </>
       )}
     </div>

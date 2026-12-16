@@ -13,6 +13,12 @@ test.describe('Simulador de Gestión de Memoria (E2E)', () => {
       page.getByRole('heading', { name: /Simulador de Gestión de Espacio Libre y Memoria/i })
     ).toBeVisible();
 
+    // Verificar Monitor de Recursos en vivo (% CPU y % Memoria)
+    await expect(page.getByRole('progressbar', { name: /Porcentaje de uso de CPU/i })).toBeVisible();
+    await expect(
+      page.getByRole('progressbar', { name: /Porcentaje de uso de memoria/i })
+    ).toBeVisible();
+
     const metricsPanel = page.locator('section', { hasText: /Indicadores en t =/i });
 
     // Por defecto inspecciona el último instante (2.3s, P6=12K -> 22K/55%, 14K/35%, 4K/10%, 0K/0%)

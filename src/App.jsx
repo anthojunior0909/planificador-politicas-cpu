@@ -14,6 +14,9 @@ import { GanttChart } from './components/GanttChart.jsx';
 import { QueueViewer } from './components/QueueViewer.jsx';
 import { ResultsTable } from './components/ResultsTable.jsx';
 import { SimulationControls } from './components/SimulationControls.jsx';
+import { ResourceMonitorBar } from './components/ResourceMonitorBar.jsx';
+import { PolicyComparator } from './components/PolicyComparator.jsx';
+import { calculateLiveCpuMetrics } from './utils/metrics.js';
 import { useProcessManager } from './hooks/useProcessManager.js';
 import { useSimulation } from './hooks/useSimulation.js';
 import { useConcurrency } from './hooks/useConcurrency.js';
@@ -57,7 +60,7 @@ export default function App() {
     }
   }, [processes, algorithm, quantum]);
 
-  const history = simulationResult?.history || [];
+  const history = useMemo(() => simulationResult?.history || [], [simulationResult]);
   const results = simulationResult?.results || [];
   const averages = simulationResult?.averages || {
     avgTE: 0,
@@ -76,6 +79,16 @@ export default function App() {
     skipToEnd,
     resetSimulation,
   } = useSimulation(history.length);
+
+  const historySlice = useMemo(
+    () => history.slice(0, currentStep + 1),
+    [history, currentStep]
+  );
+
+  const liveCpu = useMemo(
+    () => calculateLiveCpuMetrics(historySlice),
+    [historySlice]
+  );
 
   const colorMap = useMemo(() => {
     return processes.reduce((acc, p) => {
@@ -289,13 +302,26 @@ export default function App() {
                       onSpeedChange={setSpeed}
                     />
 
+                    <ResourceMonitorBar
+                      title="Monitor de CPU en Tiempo Real"
+                      cpu={{
+                        percent: liveCpu.cpuUtilization,
+                        detail: `CPU: ${liveCpu.currentCpu || 'Ociosa'} · Ocupada ${liveCpu.busyTime}/${liveCpu.totalTime} u · Ociosa ${liveCpu.cpuIdlePct}%`,
+                      }}
+                      badges={[
+                        { label: 'Cola Listos', value: liveCpu.readyQueueSize },
+                        { label: 'Cambios Ctx', value: liveCpu.contextSwitches },
+                        { label: 'Paso', value: `${currentStep + 1}/${history.length}` },
+                      ]}
+                    />
+
                     <GanttChart
-                      history={history.slice(0, currentStep + 1)}
+                      history={historySlice}
                       processes={processes}
                     />
 
                     <QueueViewer
-                      historySlice={history.slice(0, currentStep + 1)}
+                      historySlice={historySlice}
                       colorMap={colorMap}
                     />
 
@@ -307,6 +333,12 @@ export default function App() {
                         isPriority={isPriority}
                       />
                     )}
+
+                    <PolicyComparator
+                      mode="cpu"
+                      processes={processes}
+                      quantum={quantum}
+                    />
                   </div>
                 )}
               </div>

@@ -20,7 +20,11 @@ test.describe('Planificador de CPU (E2E)', () => {
     await expect(
       page.getByRole('heading', { name: /Resultados Finales y Métricas Globales/i })
     ).toBeVisible();
-    await expect(page.getByText('100%')).toBeVisible();
+    await expect(page.getByRole('progressbar', { name: /Porcentaje de uso de CPU/i })).toBeVisible();
+
+    // Abrir Comparador de Políticas de CPU
+    await page.getByRole('button', { name: /Comparador de Políticas de CPU/i }).click();
+    await expect(page.getByRole('columnheader', { name: /Cambios Ctx/i })).toBeVisible();
 
     // Cambiar a Round Robin y ajustar Quantum
     const policySelect = page.getByLabel(/Política de Planificación/i);
