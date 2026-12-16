@@ -12,7 +12,7 @@ describe('App — Simulador de Sistemas Operativos', () => {
       screen.getByRole('heading', { name: /Simulador de Sistemas Operativos/i })
     ).toBeInTheDocument();
 
-    const loadSampleBtn = screen.getByRole('button', { name: /Cargar Ejemplo/i });
+    const loadSampleBtn = screen.getAllByRole('button', { name: /Cargar Ejemplo/i })[0];
     await user.click(loadSampleBtn);
 
     expect(screen.getByText(/Lista de Procesos \(5\)/i)).toBeInTheDocument();

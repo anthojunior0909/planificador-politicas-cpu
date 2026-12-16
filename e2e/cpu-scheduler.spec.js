@@ -10,7 +10,7 @@ test.describe('Planificador de CPU (E2E)', () => {
       page.getByRole('heading', { name: /Simulador de Sistemas Operativos/i })
     ).toBeVisible();
 
-    await page.getByRole('button', { name: /Cargar Ejemplo/i }).click();
+    await page.getByRole('button', { name: /Cargar Ejemplo/i }).first().click();
 
     await expect(page.getByRole('heading', { name: /Lista de Procesos \(5\)/i })).toBeVisible();
     await expect(page.getByRole('heading', { name: /Diagrama de Gantt/i })).toBeVisible();
@@ -22,9 +22,11 @@ test.describe('Planificador de CPU (E2E)', () => {
     ).toBeVisible();
     await expect(page.getByRole('progressbar', { name: /Porcentaje de uso de CPU/i })).toBeVisible();
 
-    // Abrir Comparador de Políticas de CPU
-    await page.getByRole('button', { name: /Comparador de Políticas de CPU/i }).click();
+    // Abrir sub-pestaña Comparación de Algoritmos
+    await page.getByRole('tab', { name: /Comparación de Algoritmos/i }).click();
     await expect(page.getByRole('columnheader', { name: /Cambios Ctx/i })).toBeVisible();
+    // Volver a Resultados y Tiempos
+    await page.getByRole('tab', { name: /Resultados y Tiempos/i }).click();
 
     // Cambiar a Round Robin y ajustar Quantum
     const policySelect = page.getByLabel(/Política de Planificación/i);
