@@ -57,23 +57,39 @@ function coalesceFreeBlocks(blocks) {
   return merged;
 }
 
-function buildMetrics(totalMemory, osSize, occupiedUserK, internalFragK, totalFreeK, hasExternalFrag, waitingCount) {
+function buildMetrics(
+  totalMemory,
+  osSize,
+  occupiedUserK,
+  internalFragK,
+  totalFreeK,
+  hasExternalFrag,
+  waitingCount,
+  residentCount = 0
+) {
   const occupiedK = osSize + occupiedUserK;
   const externalFragK = hasExternalFrag ? totalFreeK : 0;
   const freeK = hasExternalFrag ? 0 : totalFreeK;
+  const userMemoryTotal = Math.max(0, totalMemory - osSize);
 
   const pct = (k) => (totalMemory > 0 ? round2((k / totalMemory) * 100) : 0);
+  const userPct = (k) => (userMemoryTotal > 0 ? round2((k / userMemoryTotal) * 100) : 0);
 
   return {
     totalMemory,
+    userMemoryTotal,
     occupiedK: round2(occupiedK),
     occupiedPct: pct(occupiedK),
+    userOccupiedK: round2(occupiedUserK),
+    userOccupiedPct: userPct(occupiedUserK),
     freeK: round2(freeK),
     freePct: pct(freeK),
     internalFragK: round2(internalFragK),
     internalFragPct: pct(internalFragK),
     externalFragK: round2(externalFragK),
     externalFragPct: pct(externalFragK),
+    residentCount,
+    cpuBusy: residentCount > 0,
     waitingCount,
   };
 }
@@ -121,9 +137,14 @@ export function runMemorySimulation(jobs, config = {}) {
         avgTurnaround: 0,
         avgWait: 0,
         avgOccupiedPct: 0,
+        avgUserOccupiedPct: 0,
+        peakOccupiedPct: 0,
         avgFreePct: 0,
         avgInternalFragPct: 0,
         avgExternalFragPct: 0,
+        cpuUtilizationPct: 0,
+        throughput: 0,
+        acceptanceRatePct: 0,
         completedCount: 0,
         rejectedCount: 0,
       },
@@ -357,6 +378,8 @@ export function runMemorySimulation(jobs, config = {}) {
         }
       }
 
+      const residentCount = partStates.filter((p) => p.resident !== null).length;
+
       const metrics = buildMetrics(
         totalMemory,
         safeOs,
@@ -364,7 +387,8 @@ export function runMemorySimulation(jobs, config = {}) {
         internalFragK,
         totalFreeK,
         hasExternalFrag,
-        waitingJobs.length
+        waitingJobs.length,
+        residentCount
       );
 
       timeline.push({
@@ -514,7 +538,8 @@ export function runMemorySimulation(jobs, config = {}) {
         0,
         totalFreeK,
         hasExternalFrag,
-        waitingQueue.length
+        waitingQueue.length,
+        residentMap.size
       );
 
       timeline.push({
@@ -590,6 +615,22 @@ export function runMemorySimulation(jobs, config = {}) {
       ? round2(timeline.reduce((acc, step) => acc + step.metrics[key], 0) / timeline.length)
       : 0;
 
+  const peakOccupiedPct =
+    timeline.length > 0
+      ? round2(Math.max(...timeline.map((step) => step.metrics.occupiedPct)))
+      : 0;
+
+  const cpuBusyTicks = timeline.filter((step) => step.metrics.cpuBusy).length;
+  const cpuUtilizationPct =
+    timeline.length > 0 ? round2((cpuBusyTicks / timeline.length) * 100) : 0;
+
+  const totalSimTime = timeline.length * safeTimeStep;
+  const throughput = totalSimTime > 0 ? round2(completed.length / totalSimTime) : 0;
+  const acceptanceRatePct =
+    formattedResults.length > 0
+      ? round2((completed.length / formattedResults.length) * 100)
+      : 0;
+
   return {
     totalMemory,
     osSize: safeOs,
@@ -601,9 +642,14 @@ export function runMemorySimulation(jobs, config = {}) {
       avgTurnaround,
       avgWait,
       avgOccupiedPct: avgOf('occupiedPct'),
+      avgUserOccupiedPct: avgOf('userOccupiedPct'),
+      peakOccupiedPct,
       avgFreePct: avgOf('freePct'),
       avgInternalFragPct: avgOf('internalFragPct'),
       avgExternalFragPct: avgOf('externalFragPct'),
+      cpuUtilizationPct,
+      throughput,
+      acceptanceRatePct,
       completedCount: completed.length,
       rejectedCount: formattedResults.length - completed.length,
     },

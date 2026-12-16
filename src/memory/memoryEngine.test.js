@@ -70,6 +70,9 @@ describe('runMemorySimulation', () => {
     expect(sim.averages.completedCount).toBe(6);
     expect(sim.averages.rejectedCount).toBe(0);
     expect(sim.averages.avgTurnaround).toBeGreaterThan(0);
+    expect(sim.averages.cpuUtilizationPct).toBe(100);
+    expect(sim.averages.peakOccupiedPct).toBe(62.5); // P4 (15K) + SO (10K) = 25K / 40K
+    expect(sim.averages.acceptanceRatePct).toBe(100);
   });
 
   it('detects External Fragmentation and performs coalescing in Dynamic Partitions', () => {
