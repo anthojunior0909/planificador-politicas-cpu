@@ -16,11 +16,11 @@ test.describe('Tema Oscuro y Accesibilidad (E2E)', () => {
     await page.reload();
     await expect(html).toHaveClass(initiallyDark ? /^(?!.*\bdark\b).*$/ : /\bdark\b/);
 
-    // Navegación por teclado en tablist
-    const cpuTab = page.getByRole('tab', { name: /Planificador CPU/i });
+    // Navegación por teclado en tablist (Gestión de Procesos -> Gestión de Memoria)
+    const cpuTab = page.getByRole('tab', { name: /Gestión de Procesos/i });
     await cpuTab.focus();
     await page.keyboard.press('ArrowRight');
-    await expect(page.getByRole('tab', { name: /Concurrencia/i })).toHaveAttribute(
+    await expect(page.getByRole('tab', { name: /Gestión de Memoria/i })).toHaveAttribute(
       'aria-selected',
       'true'
     );

@@ -13,6 +13,13 @@ test.describe('Simulador de Gestión de Memoria (E2E)', () => {
       page.getByRole('heading', { name: /Simulador de Gestión de Espacio Libre y Memoria/i })
     ).toBeVisible();
 
+    // Verificar Memoria Principal vertical y Monitor de Recursos en vivo (% CPU y % Memoria)
+    await expect(page.getByRole('heading', { name: /Memoria Principal/i })).toBeVisible();
+    await expect(page.getByRole('progressbar', { name: /Porcentaje de uso de CPU/i })).toBeVisible();
+    await expect(
+      page.getByRole('progressbar', { name: /Porcentaje de uso de memoria/i })
+    ).toBeVisible();
+
     const metricsPanel = page.locator('section', { hasText: /Indicadores en t =/i });
 
     // Por defecto inspecciona el último instante (2.3s, P6=12K -> 22K/55%, 14K/35%, 4K/10%, 0K/0%)
@@ -40,6 +47,7 @@ test.describe('Simulador de Gestión de Memoria (E2E)', () => {
   test('carga trabajos masivamente mediante archivo .csv', async ({ page }) => {
     const csvContent = 'ID, Memoria, Estancia, Llegada\nT1, 6K, 0.2s, 0\nT2, 10K, 0.3s, 0\n';
 
+    await page.getByRole('button', { name: /Archivo \.txt \/ \.csv/i }).click();
     const fileInput = page.locator('input[type="file"]');
     await fileInput.setInputFiles({
       name: 'trabajos_memoria.csv',
