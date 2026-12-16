@@ -68,9 +68,9 @@ export const MemoryMetricsPanel = ({ timeline, selectedIndex, onSelectStep }) =>
               <CheckCircle2 className="w-4 h-4" />
             </div>
             <div className="mt-1.5 flex items-baseline justify-between">
-              <strong className="text-lg text-teal-900 dark:text-teal-100">{metrics.occupiedK}K</strong>
+              <strong className="text-lg text-teal-900 dark:text-teal-100">{metrics.occupiedPct}%</strong>
               <span className="text-xs font-bold text-teal-700 dark:text-teal-300">
-                {metrics.occupiedPct}%
+                {metrics.occupiedK}K
               </span>
             </div>
           </div>
@@ -81,9 +81,9 @@ export const MemoryMetricsPanel = ({ timeline, selectedIndex, onSelectStep }) =>
               <Box className="w-4 h-4" />
             </div>
             <div className="mt-1.5 flex items-baseline justify-between">
-              <strong className="text-lg text-sky-900 dark:text-sky-100">{metrics.freeK}K</strong>
+              <strong className="text-lg text-sky-900 dark:text-sky-100">{metrics.freePct}%</strong>
               <span className="text-xs font-bold text-sky-700 dark:text-sky-300">
-                {metrics.freePct}%
+                {metrics.freeK}K
               </span>
             </div>
           </div>
@@ -95,10 +95,10 @@ export const MemoryMetricsPanel = ({ timeline, selectedIndex, onSelectStep }) =>
             </div>
             <div className="mt-1.5 flex items-baseline justify-between">
               <strong className="text-lg text-rose-900 dark:text-rose-100">
-                {metrics.internalFragK}K
+                {metrics.internalFragPct}%
               </strong>
               <span className="text-xs font-bold text-rose-700 dark:text-rose-300">
-                {metrics.internalFragPct}%
+                {metrics.internalFragK}K
               </span>
             </div>
           </div>
@@ -110,10 +110,10 @@ export const MemoryMetricsPanel = ({ timeline, selectedIndex, onSelectStep }) =>
             </div>
             <div className="mt-1.5 flex items-baseline justify-between">
               <strong className="text-lg text-amber-900 dark:text-amber-100">
-                {metrics.externalFragK}K
+                {metrics.externalFragPct}%
               </strong>
               <span className="text-xs font-bold text-amber-700 dark:text-amber-300">
-                {metrics.externalFragPct}%
+                {metrics.externalFragK}K
               </span>
             </div>
           </div>

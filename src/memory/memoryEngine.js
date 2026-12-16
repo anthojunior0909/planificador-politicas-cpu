@@ -199,6 +199,7 @@ export function runMemorySimulation(jobs, config = {}) {
     const maxPartitionSize = Math.max(...validPartitions);
     const pending = [...normalizedJobs].sort((a, b) => a.arrivalTick - b.arrivalTick || a.order - b.order);
     const globalQueue = [];
+    let nextFitPartIndex = 0;
 
     let tick = 0;
 
@@ -233,13 +234,19 @@ export function runMemorySimulation(jobs, config = {}) {
 
         if (fixedQueueMode === FIXED_QUEUE_MODES.PER_PARTITION) {
           const allCandidates = partStates.map((p) => ({ index: p.index, size: p.size }));
-          const chosenIdx = selectCandidateIndex(allCandidates, job.memory, allocationPolicy);
+          const chosenIdx = selectCandidateIndex(
+            allCandidates,
+            job.memory,
+            allocationPolicy,
+            nextFitPartIndex
+          );
           if (chosenIdx === -1) {
             job.rejected = true;
             results.push(job);
           } else {
             job.queueEnteredAt = tick;
             partStates[chosenIdx].queue.push(job);
+            nextFitPartIndex = (chosenIdx + 1) % partStates.length;
           }
         } else {
           job.queueEnteredAt = tick;
@@ -289,12 +296,18 @@ export function runMemorySimulation(jobs, config = {}) {
           const freeCandidates = partStates
             .filter((p) => p.resident === null)
             .map((p) => ({ index: p.index, size: p.size }));
-          const chosenIdx = selectCandidateIndex(freeCandidates, job.memory, allocationPolicy);
+          const chosenIdx = selectCandidateIndex(
+            freeCandidates,
+            job.memory,
+            allocationPolicy,
+            nextFitPartIndex
+          );
           if (chosenIdx !== -1) {
             const part = partStates[chosenIdx];
             if (job.startTick === null) job.startTick = tick;
             job.partitionLabel = part.label;
             part.resident = job;
+            nextFitPartIndex = (chosenIdx + 1) % partStates.length;
             events.push(`${job.id} (${job.memory}K) asignado a ${part.label}`);
           } else {
             stillWaiting.push(job);
@@ -420,6 +433,7 @@ export function runMemorySimulation(jobs, config = {}) {
     const pending = [...normalizedJobs].sort((a, b) => a.arrivalTick - b.arrivalTick || a.order - b.order);
     const waitingQueue = [];
     const residentMap = new Map();
+    let nextFitAddress = safeOs;
 
     let tick = 0;
 
@@ -468,10 +482,17 @@ export function runMemorySimulation(jobs, config = {}) {
 
       for (const job of waitingQueue) {
         const freeCandidates = blocks
-          .map((b, idx) => (b.type === 'FREE' ? { index: idx, size: b.size } : null))
+          .map((b, idx) =>
+            b.type === 'FREE' ? { index: idx, size: b.size, position: b.start } : null
+          )
           .filter(Boolean);
 
-        const chosenIdx = selectCandidateIndex(freeCandidates, job.memory, allocationPolicy);
+        const chosenIdx = selectCandidateIndex(
+          freeCandidates,
+          job.memory,
+          allocationPolicy,
+          nextFitAddress
+        );
         if (chosenIdx !== -1) {
           const hole = blocks[chosenIdx];
           const allocatedBlock = {
@@ -489,6 +510,10 @@ export function runMemorySimulation(jobs, config = {}) {
               : [allocatedBlock];
 
           blocks.splice(chosenIdx, 1, ...replacement);
+          nextFitAddress = hole.start + job.memory;
+          if (nextFitAddress >= totalMemory) {
+            nextFitAddress = safeOs;
+          }
           if (job.startTick === null) job.startTick = tick;
           job.partitionLabel = `${hole.start}K–${hole.start + job.memory}K`;
           residentMap.set(job.id, job);

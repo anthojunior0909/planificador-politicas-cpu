@@ -23,6 +23,17 @@ describe('allocationPolicies', () => {
     expect(selectCandidateIndex(candidates, 6, ALLOCATION_POLICIES.WORST_FIT)).toBe(2);
     expect(selectCandidateIndex(candidates, 20, ALLOCATION_POLICIES.WORST_FIT)).toBe(-1);
   });
+
+  it('selects NEXT_FIT from cursor and wraps around circularly', () => {
+    // Cursor en 0 -> elige índice 0 (size 10 >= 6)
+    expect(selectCandidateIndex(candidates, 6, ALLOCATION_POLICIES.NEXT_FIT, 0)).toBe(0);
+    // Cursor en 1 -> índice 1 (size 4) no cabe, avanza al índice 2 (size 16 >= 6)
+    expect(selectCandidateIndex(candidates, 6, ALLOCATION_POLICIES.NEXT_FIT, 1)).toBe(2);
+    // Cursor en 3 -> elige índice 3 (size 8 >= 6)
+    expect(selectCandidateIndex(candidates, 6, ALLOCATION_POLICIES.NEXT_FIT, 3)).toBe(3);
+    // Cursor más allá de los elegibles -> wrap-around al índice 0
+    expect(selectCandidateIndex(candidates, 12, ALLOCATION_POLICIES.NEXT_FIT, 3)).toBe(2);
+  });
 });
 
 describe('runMemorySimulation', () => {
@@ -125,6 +136,61 @@ describe('runMemorySimulation', () => {
     // SPN: P2 (duration 2) runs before P1 (duration 5)
     expect(sim.results.find((r) => r.id === 'P2').startTime).toBe(0);
     expect(sim.results.find((r) => r.id === 'P1').startTime).toBe(2);
+  });
+
+  it('implements NEXT_FIT circular pointer in Dynamic Partitions (differs from FIRST_FIT)', () => {
+    // SO = 10K, Usuario = 30K (direcciones 10K..40K)
+    // J1 (10K, t=0, d=1) -> [10K..20K], cursor=20
+    // J2 (10K, t=0, d=4) -> [20K..30K], cursor=30
+    // En t=1: J1 libera [10K..20K], llega J3 (8K) -> NEXT_FIT continúa en 30K => [30K..38K], cursor=38
+    // En t=2: llega J4 (8K) -> [38K..40K] es muy pequeño (2K), hace wrap-around => [10K..18K]
+    const jobs = [
+      { id: 'J1', memory: 10, arrival: 0, duration: 1, priority: 1 },
+      { id: 'J2', memory: 10, arrival: 0, duration: 4, priority: 1 },
+      { id: 'J3', memory: 8, arrival: 1, duration: 2, priority: 1 },
+      { id: 'J4', memory: 8, arrival: 2, duration: 2, priority: 1 },
+    ];
+    const baseConfig = {
+      mode: MEMORY_MODES.DYNAMIC,
+      schedulingPolicy: SCHEDULING_POLICIES.FCFS,
+      osSize: 10,
+      userMemory: 30,
+      timeStep: 1,
+    };
+
+    const nextFitSim = runMemorySimulation(jobs, {
+      ...baseConfig,
+      allocationPolicy: ALLOCATION_POLICIES.NEXT_FIT,
+    });
+    const firstFitSim = runMemorySimulation(jobs, {
+      ...baseConfig,
+      allocationPolicy: ALLOCATION_POLICIES.FIRST_FIT,
+    });
+
+    expect(firstFitSim.results.find((r) => r.id === 'J3').partitionLabel).toBe('10K–18K');
+    expect(nextFitSim.results.find((r) => r.id === 'J3').partitionLabel).toBe('30K–38K');
+    expect(nextFitSim.results.find((r) => r.id === 'J4').partitionLabel).toBe('10K–18K');
+  });
+
+  it('rotates partition pointer with NEXT_FIT in Fixed Partitions', () => {
+    const jobs = [
+      { id: 'P1', memory: 4, arrival: 0, duration: 1, priority: 1 },
+      { id: 'P2', memory: 4, arrival: 0, duration: 1, priority: 1 },
+      { id: 'P3', memory: 4, arrival: 0, duration: 1, priority: 1 },
+    ];
+    const sim = runMemorySimulation(jobs, {
+      mode: MEMORY_MODES.FIXED,
+      fixedQueueMode: FIXED_QUEUE_MODES.PER_PARTITION,
+      allocationPolicy: ALLOCATION_POLICIES.NEXT_FIT,
+      schedulingPolicy: SCHEDULING_POLICIES.FCFS,
+      osSize: 10,
+      partitions: [8, 8, 8],
+      timeStep: 1,
+    });
+
+    expect(sim.results.find((r) => r.id === 'P1').partitionLabel).toBe('P-1 (8K)');
+    expect(sim.results.find((r) => r.id === 'P2').partitionLabel).toBe('P-2 (8K)');
+    expect(sim.results.find((r) => r.id === 'P3').partitionLabel).toBe('P-3 (8K)');
   });
 });
 

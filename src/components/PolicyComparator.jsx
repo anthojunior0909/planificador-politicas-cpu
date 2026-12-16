@@ -53,6 +53,7 @@ export const PolicyComparator = ({
     if (!expanded || mode !== 'memory' || jobs.length === 0 || !memoryConfig) return [];
     const policies = [
       { name: 'Primer Ajuste', policy: ALLOCATION_POLICIES.FIRST_FIT },
+      { name: 'Siguiente Ajuste', policy: ALLOCATION_POLICIES.NEXT_FIT },
       { name: 'Mejor Ajuste', policy: ALLOCATION_POLICIES.BEST_FIT },
       { name: 'Peor Ajuste', policy: ALLOCATION_POLICIES.WORST_FIT },
     ];
@@ -203,7 +204,7 @@ export const PolicyComparator = ({
           <GitCompare className={`w-4 h-4 ${isCpu ? 'text-blue-600 dark:text-blue-400' : 'text-teal-600 dark:text-teal-400'}`} />
           {isCpu
             ? 'Comparador de Políticas de CPU (FCFS vs SPN vs Prioridades vs SRT vs RR)'
-            : 'Comparador de Políticas de Memoria (Primer vs Mejor vs Peor Ajuste)'}
+            : 'Comparador de Políticas de Memoria (Primer vs Siguiente vs Mejor vs Peor Ajuste)'}
         </span>
         {isOpen ? (
           <ChevronUp className="w-4 h-4 text-slate-500" />
